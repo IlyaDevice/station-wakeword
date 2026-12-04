@@ -12,6 +12,9 @@ DIR=/data/wakeword
 YAM_SHARE=/data/yam/share/tangenx.wakeword
 PIDFILE=/tmp/wakeword.pid
 LOG=/tmp/wakeword.log
+# Web UI / API address (exposes microphone audio at /api/stream): loopback only,
+# reach it through an SSH tunnel: ssh -L 8780:127.0.0.1:8780 root@<station>.
+LISTEN=127.0.0.1:8780
 
 # find_payload — locate the binary and negatives.bin.
 find_binary() {
@@ -42,9 +45,9 @@ case "$1" in
         fi
         # Low priority: Alice's own audio pipeline must never starve.
         if [ -n "$NEGATIVES" ]; then
-            ARGS="run -data '$DIR' -negatives '$NEGATIVES'"
+            ARGS="run -listen '$LISTEN' -data '$DIR' -negatives '$NEGATIVES'"
         else
-            ARGS="run -data '$DIR'"
+            ARGS="run -listen '$LISTEN' -data '$DIR'"
         fi
         start-stop-daemon -S -b -m -p "$PIDFILE" -N 10 -x /bin/sh -- \
             -c "eval exec '$BIN' $ARGS >> '$LOG' 2>&1"
