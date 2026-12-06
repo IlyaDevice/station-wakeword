@@ -16,6 +16,8 @@ const (
 	SensScale = 10
 	minLogit  = -2.94 // logit(0.05)
 	maxLogit  = 12
+	// IdleLogit is the score shown before any audio: the empty meter.
+	IdleLogit = -6
 )
 
 // Logit is the inverse of the sigmoid, clamped to finite values.
@@ -35,4 +37,4 @@ func ThresholdLogit(thr, off float32) float32 {
 
 // MeterPos places a logit on a 0..1 meter for the UI (-6 -> 0, 12 -> 1), so
 // thresholds above 0.99 stay visible instead of sticking to the edge.
-func MeterPos(z float32) float32 { return min(1, max(0, (z+6)/18)) }
+func MeterPos(z float32) float32 { return min(1, max(0, (z-IdleLogit)/(maxLogit-IdleLogit))) }
