@@ -47,8 +47,9 @@ func TestFindSpeechRejectsSilence(t *testing.T) {
 	}
 }
 
-// One window above threshold is a spike, not a word; after a detection the
-// gate stays quiet so the command spoken after the word cannot re-trigger.
+// Fewer than Consecutive windows above threshold are a spike, not a word;
+// after a detection the gate stays quiet so the command spoken after the
+// word cannot re-trigger.
 func TestGate(t *testing.T) {
 	var g gate
 	fire := func(scores ...float32) (n int) {
@@ -59,11 +60,11 @@ func TestGate(t *testing.T) {
 		}
 		return n
 	}
-	if n := fire(0.1, 0.95, 0.1, 0.99, 0.2); n != 0 {
-		t.Fatalf("isolated spikes fired %d times", n)
+	if n := fire(0.1, 0.95, 0.1, 0.99, 0.9, 0.2); n != 0 {
+		t.Fatalf("short runs fired %d times", n)
 	}
-	if n := fire(0.9, 0.95); n != 1 {
-		t.Fatalf("two consecutive passes fired %d times, want 1", n)
+	if n := fire(0.9, 0.95, 0.9); n != 1 {
+		t.Fatalf("%d consecutive passes fired %d times, want 1", Consecutive, n)
 	}
 	quiet := make([]float32, refractory)
 	for i := range quiet {
@@ -72,7 +73,7 @@ func TestGate(t *testing.T) {
 	if n := fire(quiet...); n != 0 {
 		t.Fatalf("fired %d times during the refractory period", n)
 	}
-	if n := fire(0.9, 0.9); n != 1 {
+	if n := fire(0.9, 0.9, 0.9); n != 1 {
 		t.Fatalf("did not fire again after the refractory period (%d)", n)
 	}
 }

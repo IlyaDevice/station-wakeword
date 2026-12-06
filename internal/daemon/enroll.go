@@ -264,7 +264,7 @@ func (d *Daemon) startTraining(id string) error {
 		}
 		d.train.Done = id
 		d.mu.Unlock()
-		log.Printf("trained %s in %s: threshold %.2f recall %.2f", id, time.Since(start).Round(time.Second), m.Threshold, m.Recall)
+		log.Printf("trained %s in %s: threshold logit %.1f recall %.2f false/h %.1f", id, time.Since(start).Round(time.Second), kws.Logit(m.Threshold), m.Recall, m.FalsePerH)
 	}()
 	return nil
 }

@@ -120,12 +120,13 @@ type hitEvent struct {
 	Word    string    `json:"word"`
 	Name    string    `json:"name"`
 	Score   float32   `json:"score"`
+	Logit   float32   `json:"logit"`
 	At      time.Time `json:"at"`
 	Actions []string  `json:"actions"`
 }
 
 func eventOf(h *Hit, actions []string) hitEvent {
-	return hitEvent{Word: h.Word, Name: h.Name, Score: h.Score, At: h.At, Actions: actions}
+	return hitEvent{Word: h.Word, Name: h.Name, Score: h.Score, Logit: h.Logit, At: h.At, Actions: actions}
 }
 
 func postHit(url string, h *Hit) error {
