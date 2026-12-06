@@ -64,6 +64,9 @@ func (d *Daemon) startEnroll(name string) (*enrollment, error) {
 	if d.train.Active {
 		return nil, errors.New("идёт обучение, подождите")
 	}
+	if d.house != nil {
+		return nil, errors.New("идёт запись звуков дома — дождитесь конца или остановите её")
+	}
 	if d.enroll == nil {
 		d.paused++
 	}
@@ -240,6 +243,9 @@ func (d *Daemon) startTraining(id string) error {
 	en.Speech, _ = wav.ReadFile(filepath.Join(dir, "speech.wav"), kws.SampleRate)
 	falses, _ := filepath.Glob(filepath.Join(dir, "false-*.wav"))
 	if en.False, err = readWAVs(falses); err != nil {
+		return err
+	}
+	if en.House, err = readHouse(dir); err != nil {
 		return err
 	}
 

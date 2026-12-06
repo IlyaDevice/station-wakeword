@@ -79,7 +79,7 @@ type Daemon struct {
 	words    []word
 	det      *kws.Detector
 	detWords []string // word id per detector model
-	paused   int      // >0 while enrolling: no detection
+	paused   int      // >0 while enrolling or recording house sounds: no detection
 	ring     *ring
 	level    float64 // dBFS of the last chunk
 	audioOK  bool
@@ -88,6 +88,7 @@ type Daemon struct {
 	hits     []*Hit
 	hitSeq   int
 	enroll   *enrollment
+	house    *houseRec // house sounds being recorded
 	train    trainState
 	name     cachedName
 	events   subscribers[hitEvent]

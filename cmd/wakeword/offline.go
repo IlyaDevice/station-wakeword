@@ -16,13 +16,15 @@ import (
 // cmdTrain trains a word from WAV files, the same way the station does:
 //
 //	wakeword train -name джарвис -takes dir/ -ambient room.wav -speech talk.wav \
-//	    -negatives negatives.bin -out model.json
+//	    -house 'dir/house-*.wav' -false 'dir/false-*.wav' -negatives negatives.bin -out model.json
 func cmdTrain(args []string) error {
 	fs := flag.NewFlagSet("train", flag.ExitOnError)
 	name := fs.String("name", "", "word name")
 	takesDir := fs.String("takes", "", "directory of 16 kHz WAV takes, one utterance each")
 	ambient := fs.String("ambient", "", "16 kHz WAV of the room")
 	speech := fs.String("speech", "", "16 kHz WAV of normal speech (optional)")
+	house := fs.String("house", "", "glob of 16 kHz WAVs of everyday home sounds (optional)")
+	falses := fs.String("false", "", "glob of 16 kHz WAVs that wrongly triggered the word (optional)")
 	negPath := fs.String("negatives", "negatives.bin", "bundled negative set")
 	out := fs.String("out", "model.json", "output model")
 	fs.Parse(args)
@@ -44,6 +46,23 @@ func cmdTrain(args []string) error {
 	if *speech != "" {
 		if en.Speech, err = wav.ReadFile(*speech, kws.SampleRate); err != nil {
 			return err
+		}
+	}
+	for _, g := range []struct {
+		pat string
+		dst *[][]int16
+	}{{*house, &en.House}, {*falses, &en.False}} {
+		if g.pat == "" {
+			continue
+		}
+		paths, _ := filepath.Glob(g.pat)
+		sort.Strings(paths)
+		for _, p := range paths {
+			pcm, err := wav.ReadFile(p, kws.SampleRate)
+			if err != nil {
+				return err
+			}
+			*g.dst = append(*g.dst, pcm)
 		}
 	}
 	nb, err := os.ReadFile(*negPath)

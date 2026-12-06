@@ -88,6 +88,9 @@ type Enrollment struct {
 	Ambient []int16   // room with nobody talking to the station
 	Speech  []int16   // the user talking normally (hard negatives)
 	False   [][]int16 // audio that wrongly triggered this word earlier
+	// House is long recordings of everyday home life (children, TV,
+	// dishes): sounds no bundled set has, heard by this microphone.
+	House [][]int16
 }
 
 // Model is a trained word, as stored on the station.
@@ -169,7 +172,7 @@ func TrainWord(name string, en Enrollment, neg *Negatives, seed uint64, progress
 		return nil, fmt.Errorf("kws: only %d usable takes, need at least 3", len(words))
 	}
 	var backgrounds [][]int16
-	for _, b := range [][]int16{en.Ambient, en.Speech} {
+	for _, b := range append([][]int16{en.Ambient, en.Speech}, en.House...) {
 		if len(b) >= SampleRate {
 			backgrounds = append(backgrounds, b)
 		}
@@ -215,9 +218,10 @@ func TrainWord(name string, en Enrollment, neg *Negatives, seed uint64, progress
 		test bool
 	}
 	sigs := make([]sig, len(jobs))
-	// Stream layout: augmented takes, ambient, speech, false alarms.
+	// Stream layout: augmented takes, ambient, speech, false alarms, house.
 	falseAt := len(sigs) + 2
-	streams := make([]Stream, falseAt+len(en.False))
+	houseAt := falseAt + len(en.False)
+	streams := make([]Stream, houseAt+len(en.House))
 	var done int
 	var mu sync.Mutex
 	parallel(len(streams), func(f *Features, i int) {
@@ -231,9 +235,11 @@ func TrainWord(name string, en Enrollment, neg *Negatives, seed uint64, progress
 			streams[i] = Embed(f, en.Ambient)
 		case i == len(sigs)+1:
 			streams[i] = Embed(f, en.Speech)
-		default:
+		case i < houseAt:
 			// Room audio first so windows ending inside the clip are full.
 			streams[i] = Embed(f, append(segment(r, backgrounds[0], preCtxSamp), en.False[i-falseAt]...))
+		default:
+			streams[i] = Embed(f, en.House[i-houseAt])
 		}
 		mu.Lock()
 		done++
@@ -277,7 +283,12 @@ func TrainWord(name string, en Enrollment, neg *Negatives, seed uint64, progress
 	}
 	split(streams[len(sigs)], 0.8)
 	split(streams[len(sigs)+1], 0.8)
-	for _, st := range streams[falseAt:] {
+	// House audio, like the user's speech: most for training, the rest
+	// for calibration, so the threshold clears this home's own noise.
+	for _, st := range streams[houseAt:] {
+		split(st, 0.8)
+	}
+	for _, st := range streams[falseAt:houseAt] {
 		for e := Ctx - 1; e < st.Len(); e++ {
 			if EmbEnd(e) > preCtxSamp {
 				for range 4 { // exact past mistakes: weigh them up

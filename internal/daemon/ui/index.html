@@ -62,6 +62,13 @@
 
   <div id="words"></div>
 
+  <div class="card" id="housecard" hidden>
+    <div class="row"><h2 class="grow" style="margin:0">Записываю звуки дома для «<span id="hword"></span>»</h2><button id="hstop">Остановить и сохранить</button></div>
+    <div class="meter" style="margin:12px 0 6px"><i id="hbar"></i></div>
+    <div class="stats" id="hstat"></div>
+    <div class="muted" style="margin-top:6px">Живите как обычно: дети, телевизор, посуда, разговоры. Слово пока не срабатывает — не зовите его, запись станет примером «это не оно». Страницу можно закрыть. Потом нажмите «Переобучить».</div>
+  </div>
+
   <div class="card" id="newcard">
     <div class="row">
       <div class="grow"><h2>Новое слово</h2><div class="muted">Запись идёт микрофонами станции — говорите так же, как будете звать её потом.</div></div>
@@ -111,7 +118,7 @@
   </div>
 
   <div class="row muted" style="font-size:13px">
-    <span class="grow">Если станция откликнулась зря — нажмите «Ложное» у записи, а потом «Переобучить» у слова.</span>
+    <span class="grow">Если станция откликнулась зря — нажмите «Ложное» у записи, а потом «Переобучить» у слова. Откликается на детей, телевизор, шум — запишите звуки дома и переобучите.</span>
     <button id="listenbtn" title="Станция начнёт слушать, как по слову">Проверить: «слушаю»</button>
   </div>
 </main>
@@ -127,6 +134,7 @@ async function api(method, path, body) {
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function pct(x) { return Math.round(x * 100) + "%"; }
+function mmss(t) { t = Math.round(t); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); }
 function msg(el, text, kind) { el.textContent = text || ""; el.className = "msg " + (kind || ""); }
 // setHTML rebuilds el only when its markup changed. The panel polls every
 // 300 ms; rebuilding unchanged rows replaced the button under the pointer
@@ -136,6 +144,7 @@ function setHTML(el, html) { if (el._html !== html) { el._html = html; el.innerH
 function renderWords(s) {
   const box = $("words");
   const keep = document.activeElement && document.activeElement.type === "range";
+  const houseOff = s.house || s.train.active || s.enroll ? "disabled" : "";
   if (!keep) setHTML(box, s.words.map(w => { // not under a dragged slider
     return `<div class="card">
       <div class="row">
@@ -150,6 +159,12 @@ function renderWords(s) {
       </div>
       ${(w.actions || []).length ? `<div class="stats">при срабатывании: ${w.actions.map(a => ({alice: "Алиса слушает", webhook: "вебхук", exec: "скрипт"}[a] || esc(a))).join(" · ")}</div>` : `<div class="stats">при срабатывании: ничего (только запись в журнал)</div>`}
       ${(w.notes || []).length ? `<div class="stats">${w.notes.map(esc).join("<br>")}</div>` : ""}
+      <div class="row" style="margin-top:10px" title="Обычная жизнь дома — примеры того, на что слово откликаться не должно">
+        <span class="stats grow">звуки дома: ${w.house_secs ? mmss(w.house_secs) + " записано" : "не записаны"}</span>
+        <button data-house="${w.id}" data-secs="300" ${houseOff}>Записать звуки дома · 5 мин</button>
+        <button data-house="${w.id}" data-secs="600" ${houseOff}>10 мин</button>
+        ${w.house_secs ? `<button class="danger" data-delhouse="${w.id}" title="Удалить записи звуков дома" ${houseOff}>✕</button>` : ""}
+      </div>
       <div class="row" style="margin-top:10px">
         <button data-more="${esc(w.name)}">Дозаписать</button>
         <button data-retrain="${w.id}">Переобучить</button>
@@ -191,6 +206,15 @@ function renderEnroll(s) {
   for (const b of ["ambbtn", "takebtn", "speechbtn"]) $(b).disabled = busy;
 }
 
+function renderHouse(s) {
+  const h = s.house;
+  $("housecard").hidden = !h;
+  if (!h) return;
+  $("hword").textContent = h.name;
+  $("hbar").style.width = pct(h.secs / h.want);
+  $("hstat").textContent = `${mmss(h.secs)} из ${mmss(h.want)}`;
+}
+
 function renderTrain(s) {
   const t = s.train;
   $("traincard").hidden = !t.active && !t.error;
@@ -214,7 +238,7 @@ async function refresh() {
     $("adot").className = "dot" + (s.audio.ok ? " on" : "");
     $("atext").textContent = s.audio.ok ? s.audio.channel : "нет звука";
     $("alevel").style.width = pct(Math.max(0, Math.min(1, (s.audio.level + 80) / 70)));
-    renderWords(s); renderHits(s); renderEnroll(s); renderTrain(s);
+    renderWords(s); renderHouse(s); renderHits(s); renderEnroll(s); renderTrain(s);
     if (prev && prev.train.active && !s.train.active && !s.train.error) {
       msg($("trainmsg"), "");
     }
@@ -263,6 +287,7 @@ $("trainbtn").onclick = () => run($("trainbtn"), async () => {
   await api("POST", "/api/enroll/train");
   msg($("trainmsg"), "обучение началось");
 });
+$("hstop").onclick = () => run($("hstop"), () => api("POST", "/api/house/stop"));
 $("listenbtn").onclick = () => run($("listenbtn"), () => api("POST", "/api/listen"));
 
 document.addEventListener("change", (ev) => {
@@ -277,6 +302,8 @@ document.addEventListener("click", (ev) => {
   if (ds.play) new Audio(ds.play + "?t=" + Date.now()).play();
   if (ds.deltake) run(null, () => api("DELETE", "/api/enroll/take/" + ds.deltake));
   if (ds.false) run(null, () => api("POST", `/api/hits/${ds.false}/false`));
+  if (ds.house) run(null, () => api("POST", `/api/words/${ds.house}/house?secs=${ds.secs}`));
+  if (ds.delhouse && confirm("Удалить записи звуков дома? Модель забудет их после следующего переобучения.")) run(null, () => api("DELETE", `/api/words/${ds.delhouse}/house`));
   if (ds.retrain) run(null, () => api("POST", `/api/words/${ds.retrain}/retrain`));
   if (ds.more) run(null, () => api("POST", "/api/enroll/start", { name: ds.more }));
   if (ds.del && confirm(`Удалить слово «${ds.name}» со всеми записями?`)) run(null, () => api("DELETE", "/api/words/" + ds.del));

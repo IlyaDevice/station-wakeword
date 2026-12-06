@@ -29,6 +29,7 @@ type wordView struct {
 	FalsePerH   float64   `json:"false_per_h"`
 	Takes       int       `json:"takes"`
 	FalseClips  int       `json:"false_clips"`
+	HouseSecs   float64   `json:"house_secs"` // saved house recordings
 	Created     time.Time `json:"created"`
 	Score       float32   `json:"score"`
 	// Meter and MeterThr place the current score and the effective
@@ -59,6 +60,7 @@ type stateView struct {
 	Words  []wordView  `json:"words"`
 	Hits   []*Hit      `json:"hits"`
 	Enroll *enrollView `json:"enroll"`
+	House  *houseView  `json:"house"`
 	Train  trainState  `json:"train"`
 }
 
@@ -70,7 +72,7 @@ func (d *Daemon) state() stateView {
 	v.Audio.OK, v.Audio.Error, v.Audio.Level, v.Audio.Channel = d.audioOK, d.audioErr, d.level, d.settings.Channel
 	v.Words = make([]wordView, 0, len(d.words)) // [] not null for the UI
 	logits := map[string]float32{}
-	if d.det != nil {
+	if d.det != nil && d.paused == 0 { // paused: not listening, empty meters
 		for i, id := range d.detWords {
 			logits[id] = d.det.Logits[i]
 		}
@@ -86,7 +88,7 @@ func (d *Daemon) state() stateView {
 		v.Words = append(v.Words, wordView{
 			ID: w.ID, Name: w.Model.Name, Enabled: s != nil && s.Enabled, Sensitivity: s.Sensitivity,
 			Threshold: w.Model.Threshold, Recall: w.Model.Recall, FalsePerH: w.Model.FalsePerH,
-			Takes: w.Model.Takes, FalseClips: len(falses), Created: w.Model.Created,
+			Takes: w.Model.Takes, FalseClips: len(falses), HouseSecs: houseSecs(d.wordDir(w.ID)), Created: w.Model.Created,
 			Score: kws.Sigmoid(z), ThresholdLogit: thr, Meter: kws.MeterPos(z), MeterThr: kws.MeterPos(thr), Notes: w.Model.TrainNotes, Actions: d.actionsFor(w.ID),
 		})
 	}
@@ -102,6 +104,10 @@ func (d *Daemon) state() stateView {
 			ev.Takes = append(ev.Takes, float64(end-s)/kws.SampleRate)
 		}
 		v.Enroll = ev
+	}
+	if h := d.house; h != nil {
+		v.House = &houseView{Word: h.Word, Name: h.Name,
+			Secs: float64(len(h.c.buf)) / kws.SampleRate, Want: float64(h.c.want) / kws.SampleRate}
 	}
 	v.Train = d.train
 	return v
@@ -208,6 +214,28 @@ func (d *Daemon) Handler() http.Handler {
 			}
 		}
 		d.mu.Unlock()
+		writeJSON(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /api/words/{id}/house", func(w http.ResponseWriter, r *http.Request) {
+		secs, _ := strconv.ParseFloat(r.URL.Query().Get("secs"), 64)
+		if err := d.startHouse(r.PathValue("id"), secs); err != nil {
+			httpErr(w, err)
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /api/house/stop", func(w http.ResponseWriter, r *http.Request) {
+		if err := d.stopHouse(); err != nil {
+			httpErr(w, err)
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("DELETE /api/words/{id}/house", func(w http.ResponseWriter, r *http.Request) {
+		if err := d.deleteHouse(r.PathValue("id")); err != nil {
+			httpErr(w, err)
+			return
+		}
 		writeJSON(w, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("GET /api/events", d.serveEvents)
