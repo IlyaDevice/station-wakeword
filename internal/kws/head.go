@@ -71,8 +71,11 @@ type act struct {
 
 func sigmoid(z float32) float32 { return float32(1 / (1 + math.Exp(-float64(z)))) }
 
-// forward: H1 and H2 are 24 wide so both layers run on macBlock24.
-func (h *Head) forward(x []float32, a *act) float32 {
+// forward returns the probability of the window.
+func (h *Head) forward(x []float32, a *act) float32 { return sigmoid(h.logit(x, a)) }
+
+// logit: H1 and H2 are 24 wide so both layers run on macBlock24.
+func (h *Head) logit(x []float32, a *act) float32 {
 	for t := range Ctx {
 		a1 := a.a1[t*H1 : (t+1)*H1]
 		copy(a1, h.B1)
@@ -88,7 +91,7 @@ func (h *Head) forward(x []float32, a *act) float32 {
 		a.r2[k] = max(v, 0)
 		z += a.r2[k] * h.W3[k]
 	}
-	return sigmoid(z)
+	return z
 }
 
 // Score returns the wake-word probability for a window of Ctx embeddings
@@ -96,6 +99,12 @@ func (h *Head) forward(x []float32, a *act) float32 {
 func (h *Head) Score(x []float32) float32 {
 	var a act
 	return h.forward(x, &a)
+}
+
+// Logit returns the head's logit for a window (not clamped by the sigmoid).
+func (h *Head) Logit(x []float32) float32 {
+	var a act
+	return h.logit(x, &a)
 }
 
 // backward accumulates the gradient of weight*BCE(p, y) into g.

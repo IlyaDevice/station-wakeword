@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 )
@@ -91,15 +92,28 @@ type Enrollment struct {
 
 // Model is a trained word, as stored on the station.
 type Model struct {
-	Name       string    `json:"name"`
-	Threshold  float32   `json:"threshold"`
-	Created    time.Time `json:"created"`
-	Takes      int       `json:"takes"`
-	Recall     float64   `json:"recall"`      // held-out takes detected at Threshold
-	FalsePerH  float64   `json:"false_per_h"` // held-out negatives, triggers per hour
-	EvalHours  float64   `json:"eval_hours"`
-	Head       *Head     `json:"head"`
-	TrainNotes []string  `json:"notes,omitempty"`
+	Name      string    `json:"name"`
+	Threshold float32   `json:"threshold"`
+	Created   time.Time `json:"created"`
+	Takes     int       `json:"takes"`
+	Recall    float64   `json:"recall"`      // held-out takes detected at Threshold
+	FalsePerH float64   `json:"false_per_h"` // held-out negatives, triggers per hour
+	EvalHours float64   `json:"eval_hours"`
+	Head      *Head     `json:"head"`
+	// Extra holds the other ensemble members; the score is the mean logit
+	// of Head and Extra. Older models have none.
+	Extra      []*Head  `json:"extra_heads,omitempty"`
+	TrainNotes []string `json:"notes,omitempty"`
+}
+
+// Logit returns the model's score for a window: the mean logit of its heads.
+func (m *Model) Logit(x []float32) float32 {
+	var a act
+	z := m.Head.logit(x, &a)
+	for _, h := range m.Extra {
+		z += h.logit(x, &a)
+	}
+	return z / float32(1+len(m.Extra))
 }
 
 // ReadModel parses and checks a stored model.
@@ -111,8 +125,13 @@ func ReadModel(b []byte) (*Model, error) {
 	if m.Head == nil {
 		return nil, errors.New("kws: model has no head")
 	}
-	if err := m.Head.Validate(); err != nil {
-		return nil, err
+	for _, h := range append([]*Head{m.Head}, m.Extra...) {
+		if h == nil {
+			return nil, errors.New("kws: model has an empty head")
+		}
+		if err := h.Validate(); err != nil {
+			return nil, err
+		}
 	}
 	return &m, nil
 }
@@ -278,41 +297,52 @@ func TrainWord(name string, en Enrollment, neg *Negatives, seed uint64, progress
 		return nil, errors.New("kws: no positive windows")
 	}
 
-	cfg := TrainConfig{
-		Seed:      seed,
-		Epochs:    40,
-		NegPerEp:  max(4*len(pos), 6000),
-		PosWeight: 2,
-		OnProgress: func(ep int, _ float64) {
-			progress("train", float64(ep)/40)
-		},
-	}
 	// Room and own-speech windows are the false alarms that matter most;
 	// make them as likely per epoch as the whole bundled set.
 	weighted := append([]Sample(nil), negs...)
 	for range max(1, (len(negs)-userNeg)/max(userNeg, 1)/2) {
 		weighted = append(weighted, negs[:userNeg]...)
 	}
-	head, err := Train(pos, weighted, cfg)
-	if err != nil {
-		return nil, err
+	const epochs = 40
+	var heads []*Head
+	for k := range Ensemble {
+		cfg := TrainConfig{
+			Seed:      seed + uint64(k),
+			Epochs:    epochs,
+			NegPerEp:  max(4*len(pos), 6000),
+			PosWeight: 2,
+			OnProgress: func(ep int, _ float64) {
+				progress("train", float64(k*epochs+ep)/float64(Ensemble*epochs))
+			},
+		}
+		head, err := Train(pos, weighted, cfg)
+		if err != nil {
+			return nil, err
+		}
+		heads = append(heads, head)
 	}
 
 	progress("calibrate", 0)
-	m := &Model{Name: name, Created: time.Now().UTC(), Takes: len(words), Head: head, TrainNotes: notes}
-	// A held-out take counts as found if some pair of consecutive windows
-	// both pass, which is what the gate needs.
+	m := &Model{Name: name, Created: time.Now().UTC(), Takes: len(words),
+		Head: heads[0], Extra: heads[1:], TrainNotes: notes}
+	// A held-out take counts as found if some Consecutive windows in a row
+	// all pass, which is what the gate needs.
 	maxPos := make([]float32, len(testPos))
 	for i, hs := range testPos {
-		for j := 1; j < len(hs); j++ {
-			maxPos[i] = max(maxPos[i], min(head.Score(hs[j-1]), head.Score(hs[j])))
+		maxPos[i] = minLogit
+		zs := make([]float32, len(hs))
+		for j, h := range hs {
+			zs[j] = m.Logit(h)
+		}
+		for j := Consecutive - 1; j < len(zs); j++ {
+			maxPos[i] = max(maxPos[i], slices.Min(zs[j-Consecutive+1:j+1]))
 		}
 	}
 	scores := make([][]float32, len(evalStreams))
 	var embs int
 	for i, s := range evalStreams {
 		for e := Ctx - 1; e < s.Len(); e++ {
-			scores[i] = append(scores[i], head.Score(s.Window(e)))
+			scores[i] = append(scores[i], m.Logit(s.Window(e)))
 		}
 		embs += s.Len()
 	}
@@ -338,19 +368,22 @@ func TrainWord(name string, en Enrollment, neg *Negatives, seed uint64, progress
 		}
 		return float64(k) / float64(len(maxPos))
 	}
-	// Lowest threshold without false triggers on held-out data, plus margin.
-	// Scores of a real word saturate near 1, so the floor costs little recall
-	// and keeps a model that saw too few hard negatives from firing on noise.
-	thr := float32(0.98)
-	for t := float32(0.30); t <= 0.98; t += 0.02 {
+	// Lowest logit without false triggers on held-out data, plus margin.
+	// A real word's logit sits far above the floor (p = 0.99), which keeps a
+	// model that saw too few hard negatives from firing on noise; the cap
+	// keeps recall when even high thresholds still trigger on held-out data.
+	const floor, ceil, margin = 4.6, 9, 0.5
+	thr := float32(ceil)
+	for t := float32(-1); t < ceil; t += 0.25 {
 		if triggers(t) == 0 {
 			thr = t
 			break
 		}
 	}
-	m.Threshold = min(0.97, max(0.8, thr+0.05))
-	m.Recall = recall(m.Threshold)
-	m.FalsePerH = float64(triggers(m.Threshold)) / max(m.EvalHours, 1e-9)
+	z := min(ceil, max(floor, thr+margin))
+	m.Threshold = Sigmoid(z)
+	m.Recall = recall(z)
+	m.FalsePerH = float64(triggers(z)) / max(m.EvalHours, 1e-9)
 	progress("calibrate", 1)
 	return m, nil
 }

@@ -69,8 +69,8 @@ func cmdTrain(args []string) error {
 	if err := os.WriteFile(*out, b, 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("%s: threshold %.2f, held-out recall %.0f%%, %.2f false/h over %.2f h, %d takes, %s\n",
-		*out, m.Threshold, m.Recall*100, m.FalsePerH, m.EvalHours, m.Takes, time.Since(start).Round(time.Second))
+	fmt.Printf("%s: threshold %.5f (logit %.1f), %d heads, held-out recall %.0f%%, %.2f false/h over %.2f h, %d takes, %s\n",
+		*out, m.Threshold, kws.Logit(m.Threshold), 1+len(m.Extra), m.Recall*100, m.FalsePerH, m.EvalHours, m.Takes, time.Since(start).Round(time.Second))
 	for _, n := range m.TrainNotes {
 		fmt.Println("  ", n)
 	}
@@ -107,8 +107,8 @@ func cmdScan(args []string) error {
 	start := time.Now()
 	for pos < len(pcm) {
 		n := min(kws.StepSamp, len(pcm)-pos)
-		d.Push(pcm[pos:pos+n], func(i int, s float32) {
-			fmt.Printf("%7.2fs %s %.3f\n", float64(pos+n)/kws.SampleRate, models[i].Name, s)
+		d.Push(pcm[pos:pos+n], func(i int, z float32) {
+			fmt.Printf("%7.2fs %s logit %.1f\n", float64(pos+n)/kws.SampleRate, models[i].Name, z)
 		})
 		pos += n
 	}

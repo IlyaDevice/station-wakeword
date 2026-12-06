@@ -31,8 +31,13 @@ type wordView struct {
 	FalseClips  int       `json:"false_clips"`
 	Created     time.Time `json:"created"`
 	Score       float32   `json:"score"`
-	Actions     []string  `json:"actions,omitempty"`
-	Notes       []string  `json:"notes,omitempty"`
+	// Meter and MeterThr place the current score and the effective
+	// threshold (with sensitivity) on the UI meter, in logit space.
+	ThresholdLogit float32  `json:"threshold_logit"`
+	Meter          float32  `json:"meter"`
+	MeterThr       float32  `json:"meter_thr"`
+	Actions        []string `json:"actions,omitempty"`
+	Notes          []string `json:"notes,omitempty"`
 }
 
 type enrollView struct {
@@ -64,20 +69,25 @@ func (d *Daemon) state() stateView {
 	v.Station = d.stationName()
 	v.Audio.OK, v.Audio.Error, v.Audio.Level, v.Audio.Channel = d.audioOK, d.audioErr, d.level, d.settings.Channel
 	v.Words = make([]wordView, 0, len(d.words)) // [] not null for the UI
-	scores := map[string]float32{}
+	logits := map[string]float32{}
 	if d.det != nil {
 		for i, id := range d.detWords {
-			scores[id] = d.det.Scores[i]
+			logits[id] = d.det.Logits[i]
 		}
 	}
 	for _, w := range d.words {
 		s := d.settings.Words[w.ID]
 		falses, _ := filepath.Glob(filepath.Join(d.wordDir(w.ID), "false-*.wav"))
+		z, ok := logits[w.ID]
+		if !ok {
+			z = -6 // not listening: empty meter
+		}
+		thr := kws.ThresholdLogit(w.Model.Threshold, -s.Sensitivity)
 		v.Words = append(v.Words, wordView{
 			ID: w.ID, Name: w.Model.Name, Enabled: s != nil && s.Enabled, Sensitivity: s.Sensitivity,
 			Threshold: w.Model.Threshold, Recall: w.Model.Recall, FalsePerH: w.Model.FalsePerH,
 			Takes: w.Model.Takes, FalseClips: len(falses), Created: w.Model.Created,
-			Score: scores[w.ID], Notes: w.Model.TrainNotes, Actions: d.actionsFor(w.ID),
+			Score: kws.Sigmoid(z), ThresholdLogit: thr, Meter: kws.MeterPos(z), MeterThr: kws.MeterPos(thr), Notes: w.Model.TrainNotes, Actions: d.actionsFor(w.ID),
 		})
 	}
 	v.Hits = make([]*Hit, len(d.hits))

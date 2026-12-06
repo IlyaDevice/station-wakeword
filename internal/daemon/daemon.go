@@ -59,7 +59,8 @@ type Hit struct {
 	ID      int       `json:"id"`
 	Word    string    `json:"word"`
 	Name    string    `json:"name"`
-	Score   float32   `json:"score"`
+	Score   float32   `json:"score"` // probability (saturates near 1)
+	Logit   float32   `json:"logit"` // what the threshold is compared with
 	At      time.Time `json:"at"`
 	Fired   bool      `json:"fired"` // Alice was asked to listen
 	Actions []string  `json:"actions,omitempty"`
@@ -267,8 +268,8 @@ func (d *Daemon) onAudio(raw []int16) {
 	// Push runs under the lock: rebuildDetector swaps the detector, and the
 	// hit callback reads the ring and the word settings.
 	if d.det != nil && d.paused == 0 {
-		d.det.Push(pcm, func(i int, score float32) {
-			fired = append(fired, d.recordHit(d.detWords[i], score))
+		d.det.Push(pcm, func(i int, logit float32) {
+			fired = append(fired, d.recordHit(d.detWords[i], logit))
 		})
 	}
 	d.mu.Unlock()
@@ -278,15 +279,15 @@ func (d *Daemon) onAudio(raw []int16) {
 	// Actions run outside the lock: a webhook or a hook must never stall
 	// audio processing.
 	for _, h := range fired {
-		log.Printf("hit %s score %.3f actions=%v", h.Word, h.Score, h.Actions)
+		log.Printf("hit %s score %.4f logit %.1f actions=%v", h.Word, h.Score, h.Logit, h.Actions)
 		d.events.publish(eventOf(h, h.Actions))
 		d.fireActions(h, h.Actions)
 	}
 }
 
 // recordHit stores a detection; caller holds d.mu.
-func (d *Daemon) recordHit(id string, score float32) *Hit {
-	h := &Hit{Word: id, Name: d.wordName(id), Score: score, At: time.Now()}
+func (d *Daemon) recordHit(id string, logit float32) *Hit {
+	h := &Hit{Word: id, Name: d.wordName(id), Score: kws.Sigmoid(logit), Logit: logit, At: time.Now()}
 	h.audio = d.ring.last(3 * kws.SampleRate)
 	h.Actions = d.actionsFor(id)
 	for _, a := range h.Actions {
