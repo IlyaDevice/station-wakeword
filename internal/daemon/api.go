@@ -80,7 +80,7 @@ func (d *Daemon) state() stateView {
 		falses, _ := filepath.Glob(filepath.Join(d.wordDir(w.ID), "false-*.wav"))
 		z, ok := logits[w.ID]
 		if !ok {
-			z = -6 // not listening: empty meter
+			z = kws.IdleLogit // not listening: empty meter
 		}
 		thr := kws.ThresholdLogit(w.Model.Threshold, -s.Sensitivity)
 		v.Words = append(v.Words, wordView{

@@ -48,7 +48,7 @@ func NewDetector(models []*Model, sensitivity []float32) (*Detector, error) {
 	copy(sens, sensitivity)
 	logits := make([]float32, len(models))
 	for i := range logits {
-		logits[i] = minLogit
+		logits[i] = IdleLogit
 	}
 	return &Detector{
 		feat:   f,
