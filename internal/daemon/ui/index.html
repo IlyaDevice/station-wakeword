@@ -128,25 +128,22 @@ async function api(method, path, body) {
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function pct(x) { return Math.round(x * 100) + "%"; }
 function msg(el, text, kind) { el.textContent = text || ""; el.className = "msg " + (kind || ""); }
+// setHTML rebuilds el only when its markup changed. The panel polls every
+// 300 ms; rebuilding unchanged rows replaced the button under the pointer
+// between press and release, and the browser dropped the click.
+function setHTML(el, html) { if (el._html !== html) { el._html = html; el.innerHTML = html; } }
 
 function renderWords(s) {
   const box = $("words");
   const keep = document.activeElement && document.activeElement.type === "range";
-  if (keep) { // do not rebuild under a dragged slider; just move meters
-    for (const w of s.words) {
-      const m = document.querySelector(`[data-meter="${w.id}"]`);
-      if (m) m.style.width = pct(w.meter);
-    }
-    return;
-  }
-  box.innerHTML = s.words.map(w => {
+  if (!keep) setHTML(box, s.words.map(w => { // not under a dragged slider
     return `<div class="card">
       <div class="row">
         <h2 class="grow" style="margin:0">«${esc(w.name)}»</h2>
         <label class="switch"><input type="checkbox" data-enable="${w.id}" ${w.enabled ? "checked" : ""}> включено</label>
       </div>
       <div class="meter" style="margin:12px 0 6px" title="Уверенность сейчас; отметка — порог срабатывания">
-        <i data-meter="${w.id}" style="width:${pct(w.meter)}"></i><b style="left:${pct(w.meter_thr)}"></b></div>
+        <i data-meter="${w.id}"></i><b style="left:${pct(w.meter_thr)}"></b></div>
       <div class="row">
         <span class="stats grow">${w.takes} записей · проверка: узнаёт ${pct(w.recall)} · порог ${w.threshold_logit.toFixed(1)} · ложных ≈ ${w.false_per_h.toFixed(1)}/час${w.false_clips ? ` · отмечено ложных: ${w.false_clips}` : ""}</span>
         <span class="stats">реже</span><input type="range" min="-0.3" max="0.3" step="0.05" value="${w.sensitivity}" data-sens="${w.id}"><span class="stats">чаще</span>
@@ -159,15 +156,19 @@ function renderWords(s) {
         <span class="grow"></span>
         <button class="danger" data-del="${w.id}" data-name="${esc(w.name)}">Удалить</button>
       </div></div>`;
-  }).join("");
+  }).join(""));
+  for (const w of s.words) { // meters move every poll, outside the markup
+    const m = box.querySelector(`[data-meter="${w.id}"]`);
+    if (m) m.style.width = pct(w.meter);
+  }
 }
 
 function renderHits(s) {
   $("nohits").hidden = s.hits.length > 0;
-  $("hits").innerHTML = s.hits.map(h => `<tr>
+  setHTML($("hits"), s.hits.map(h => `<tr>
     <td>${new Date(h.at).toLocaleTimeString()}</td><td>«${esc(h.name)}»</td><td title="уверенность (logit), сравнивается с порогом слова">${h.logit.toFixed(1)}</td>
     <td>${h.error ? `<span class="msg bad">${esc(h.error)}</span>` : (h.fired ? "станция слушала" : "")}</td>
-    <td><button data-play="/api/hits/${h.id}">▶</button> <button data-false="${h.id}">Ложное</button></td></tr>`).join("");
+    <td><button data-play="/api/hits/${h.id}">▶</button> <button data-false="${h.id}">Ложное</button></td></tr>`).join(""));
 }
 
 function renderEnroll(s) {
@@ -184,9 +185,9 @@ function renderEnroll(s) {
   $("trainbtn").disabled = busy || e.takes.length < e.min_takes || !e.has_ambient;
   if (e.has_ambient && !$("ambmsg").textContent) msg($("ambmsg"), "записано", "ok");
   if (e.speech_secs > 0 && !$("speechmsg").textContent) msg($("speechmsg"), "записано", "ok");
-  $("takes").innerHTML = e.takes.map((d, i) => `<span class="take">#${i + 1} ${d.toFixed(2)} с
+  setHTML($("takes"), e.takes.map((d, i) => `<span class="take">#${i + 1} ${d.toFixed(2)} с
      <button title="Послушать" data-play="/api/enroll/take/${i}">▶</button>
-     <button title="Удалить" data-deltake="${i}">✕</button></span>`).join("");
+     <button title="Удалить" data-deltake="${i}">✕</button></span>`).join(""));
   for (const b of ["ambbtn", "takebtn", "speechbtn"]) $(b).disabled = busy;
 }
 
